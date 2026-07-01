@@ -1,0 +1,953 @@
+import React, { useState, useMemo } from 'react';
+
+export default function App() {
+  // --- Estados Principales ---
+  const [monto, setMonto] = useState(50000);
+  const [tasaAnual, setTasaAnual] = useState(12);
+  const [plazo, setPlazo] = useState(12);
+  const [tipoPlazo, setTipoPlazo] = useState('meses'); // 'meses' o 'años'
+  const [frecuencia, setFrecuencia] = useState(12); // 12 = Mensual, 4 = Trimestral, 2 = Semestral, 1 = Anual
+  const [pagosExtras, setPagosExtras] = useState({}); // { periodo: monto }
+  const [tabActiva, setTabActiva] = useState('calculadora'); // 'calculadora' | 'comparativa' | 'guia'
+  
+  // Entrada temporal para pago extraordinario rápido
+  const [extraPeriodo, setExtraPeriodo] = useState('');
+  const [extraMonto, setExtraMonto] = useState('');
+
+  // --- Nombres de Frecuencias ---
+  const obtenerNombreFrecuencia = () => {
+    switch (Number(frecuencia)) {
+      case 12: return 'Mensual';
+      case 4: return 'Trimestral';
+      case 2: return 'Semestral';
+      case 1: return 'Anual';
+      default: return 'Mensual';
+    }
+  };
+
+  const obtenerNombrePeriodo = () => {
+    switch (Number(frecuencia)) {
+      case 12: return 'Mes';
+      case 4: return 'Trimestre';
+      case 2: return 'Semestre';
+      case 1: return 'Año';
+      default: return 'Periodo';
+    }
+  };
+
+  // --- Cálculos de Periodos Totales ---
+  const totalPeriodos = useMemo(() => {
+    const factorPlazo = tipoPlazo === 'años' ? Number(frecuencia) : 1;
+    const basePeriodos = tipoPlazo === 'años' ? plazo : plazo / (12 / Number(frecuencia));
+    return Math.max(1, Math.round(basePeriodos * factorPlazo));
+  }, [plazo, tipoPlazo, frecuencia]);
+
+  // --- Cálculo del Sistema Alemán ---
+  const amortizacionAlemana = useMemo(() => {
+    const n = totalPeriodos;
+    const tasaPeriodo = (tasaAnual / 100) / Number(frecuencia);
+    const amortizacionConstante = monto / n;
+    
+    let saldoPendiente = monto;
+    const tabla = [];
+    let totalInteres = 0;
+    let totalPagado = 0;
+
+    for (let i = 1; i <= n; i++) {
+      if (saldoPendiente <= 0) break;
+
+      const interesPeriodo = saldoPendiente * tasaPeriodo;
+      let amortizacion = Math.min(amortizacionConstante, saldoPendiente);
+      
+      // Aplicar pago extraordinario si existe
+      const extra = Number(pagosExtras[i] || 0);
+      
+      const cuotaBase = amortizacion + interesPeriodo;
+      const pagoTotal = cuotaBase + extra;
+      
+      const saldoAnterior = saldoPendiente;
+      saldoPendiente = Math.max(0, saldoPendiente - (amortizacion + extra));
+
+      totalInteres += interesPeriodo;
+      totalPagado += pagoTotal;
+
+      tabla.push({
+        periodo: i,
+        saldoInicial: saldoAnterior,
+        cuotaBase: cuotaBase,
+        interes: interesPeriodo,
+        amortizacion: amortizacion,
+        extra: extra,
+        pagoTotal: pagoTotal,
+        saldoFinal: saldoPendiente
+      });
+    }
+
+    return {
+      tabla,
+      totalInteres,
+      totalPagado,
+      amortizacionConstante,
+      tasaPeriodo
+    };
+  }, [monto, tasaAnual, totalPeriodos, frecuencia, pagosExtras]);
+
+  // --- Cálculo del Sistema Francés (Para Comparativa) ---
+  const amortizacionFrancesa = useMemo(() => {
+    const n = totalPeriodos;
+    const tasaPeriodo = (tasaAnual / 100) / Number(frecuencia);
+    
+    let cuotaFija = 0;
+    if (tasaPeriodo > 0) {
+      cuotaFija = monto * (tasaPeriodo * Math.pow(1 + tasaPeriodo, n)) / (Math.pow(1 + tasaPeriodo, n) - 1);
+    } else {
+      cuotaFija = monto / n;
+    }
+
+    let saldoPendiente = monto;
+    const tabla = [];
+    let totalInteres = 0;
+    let totalPagado = 0;
+
+    for (let i = 1; i <= n; i++) {
+      if (saldoPendiente <= 0) break;
+
+      const interesPeriodo = saldoPendiente * tasaPeriodo;
+      let amortizacion = tasaPeriodo > 0 ? cuotaFija - interesPeriodo : cuotaFija;
+      
+      if (amortizacion > saldoPendiente) {
+        amortizacion = saldoPendiente;
+      }
+      
+      const extra = Number(pagosExtras[i] || 0);
+      const pagoTotal = (amortizacion + interesPeriodo) + extra;
+      
+      const saldoAnterior = saldoPendiente;
+      saldoPendiente = Math.max(0, saldoPendiente - (amortizacion + extra));
+
+      totalInteres += interesPeriodo;
+      totalPagado += pagoTotal;
+
+      tabla.push({
+        periodo: i,
+        saldoInicial: saldoAnterior,
+        cuotaBase: amortizacion + interesPeriodo,
+        interes: interesPeriodo,
+        amortizacion: amortizacion,
+        extra: extra,
+        pagoTotal: pagoTotal,
+        saldoFinal: saldoPendiente
+      });
+    }
+
+    return {
+      tabla,
+      totalInteres,
+      totalPagado,
+      cuotaFija
+    };
+  }, [monto, tasaAnual, totalPeriodos, frecuencia, pagosExtras]);
+
+  // --- Manejo de Pagos Extraordinarios ---
+  const agregarPagoExtra = (e) => {
+    e.preventDefault();
+    const p = parseInt(extraPeriodo);
+    const m = parseFloat(extraMonto);
+    
+    if (p > 0 && p <= totalPeriodos && m > 0) {
+      setPagosExtras(prev => ({ ...prev, [p]: m }));
+      setExtraPeriodo('');
+      setExtraMonto('');
+    }
+  };
+
+  const eliminarPagoExtra = (periodo) => {
+    setPagosExtras(prev => {
+      const copia = { ...prev };
+      delete copia[periodo];
+      return copia;
+    });
+  };
+
+  const limpiarPagosExtras = () => {
+    setPagosExtras({});
+  };
+
+  // --- Exportación a CSV ---
+  const exportarCSV = () => {
+    const headers = ['Periodo', 'Saldo Inicial', 'Cuota Base', 'Interes', 'Amortizacion Principal', 'Pago Extra', 'Pago Total', 'Saldo Final'];
+    const rows = amortizacionAlemana.tabla.map(r => [
+      r.periodo,
+      r.saldoInicial.toFixed(2),
+      r.cuotaBase.toFixed(2),
+      r.interes.toFixed(2),
+      r.amortizacion.toFixed(2),
+      r.extra.toFixed(2),
+      r.pagoTotal.toFixed(2),
+      r.saldoFinal.toFixed(2)
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," 
+      + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `amortizacion_alemana_${monto}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // --- Formateador de Moneda ---
+  const formatMoneda = (valor) => {
+    return new Intl.NumberFormat('es-CO', {
+      style: 'currency',
+      currency: 'COP',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(valor);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans">
+      {/* Encabezado Principal */}
+      <header className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white shadow-md">
+        <div className="max-w-7xl mx-auto px-4 py-6 md:py-8 flex flex-col md:flex-row justify-between items-center gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="p-2 bg-white/20 rounded-lg text-xl">??</span>
+              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
+                Simulador de Amortización Alemán
+              </h1>
+            </div>
+            <p className="text-emerald-100 mt-1 text-sm md:text-base">
+              Calculadora automatizada de créditos con sistema de amortización constante y cuotas decrecientes.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button 
+              onClick={() => window.print()} 
+              className="bg-white/10 hover:bg-white/20 transition px-4 py-2 rounded-lg font-medium text-sm flex items-center gap-2 border border-white/20"
+            >
+              ??? Imprimir Reporte
+            </button>
+            <button 
+              onClick={exportarCSV}
+              className="bg-emerald-500 hover:bg-emerald-400 text-white shadow transition px-4 py-2 rounded-lg font-medium text-sm flex items-center gap-2"
+            >
+              ?? Exportar Excel/CSV
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Navegación de Pestañas */}
+      <nav className="bg-white border-b border-slate-200 sticky top-0 z-10 shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 flex gap-1">
+          <button 
+            onClick={() => setTabActiva('calculadora')}
+            className={`py-4 px-4 font-semibold text-sm transition-all border-b-2 flex items-center gap-2 ${
+              tabActiva === 'calculadora' 
+                ? 'border-emerald-600 text-emerald-600' 
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            ?? Calculadora & Plan
+          </button>
+          <button 
+            onClick={() => setTabActiva('comparativa')}
+            className={`py-4 px-4 font-semibold text-sm transition-all border-b-2 flex items-center gap-2 ${
+              tabActiva === 'comparativa' 
+                ? 'border-emerald-600 text-emerald-600' 
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            ?? Comparar con Francés
+          </button>
+          <button 
+            onClick={() => setTabActiva('guia')}
+            className={`py-4 px-4 font-semibold text-sm transition-all border-b-2 flex items-center gap-2 ${
+              tabActiva === 'guia' 
+                ? 'border-emerald-600 text-emerald-600' 
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            ?? ¿Cómo funciona?
+          </button>
+        </div>
+      </nav>
+
+      <main className="max-w-7xl mx-auto px-4 py-6 md:py-8">
+        
+        {/* PESTAÑA 1: CALCULADORA Y DETALLES */}
+        {tabActiva === 'calculadora' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            {/* Panel Izquierdo: Parámetros del Crédito */}
+            <div className="lg:col-span-4 space-y-6">
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+                <h2 className="text-lg font-bold text-slate-900 border-b border-slate-100 pb-3 mb-4 flex items-center gap-2">
+                  <span>??</span> Parámetros del Préstamo
+                </h2>
+                
+                <div className="space-y-4">
+                  {/* Monto */}
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                      Monto Solicitado
+                    </label>
+                    <div className="relative rounded-lg shadow-sm">
+                      <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 font-medium">
+                        $
+                      </span>
+                      <input 
+                        type="number" 
+                        value={monto} 
+                        onChange={(e) => setMonto(Math.max(0, parseFloat(e.target.value) || 0))}
+                        className="block w-full pl-8 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                        placeholder="Ej: 50000"
+                      />
+                    </div>
+                    <div className="mt-1 flex justify-between text-xs text-slate-400">
+                      <span>Rango: $1,000 - $10M+</span>
+                      <span className="font-semibold text-slate-600">{formatMoneda(monto)}</span>
+                    </div>
+                  </div>
+
+                  {/* Tasa de Interés */}
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                      Tasa de Interés Anual Nominal (%)
+                    </label>
+                    <div className="relative rounded-lg shadow-sm">
+                      <input 
+                        type="number" 
+                        step="0.01"
+                        value={tasaAnual} 
+                        onChange={(e) => setTasaAnual(Math.max(0, parseFloat(e.target.value) || 0))}
+                        className="block w-full pr-8 pl-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                        placeholder="Ej: 12"
+                      />
+                      <span className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 font-medium">
+                        %
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Tasa periódica aproximada: {((tasaAnual / frecuencia)).toFixed(3)}% {obtenerNombreFrecuencia()}
+                    </p>
+                  </div>
+
+                  {/* Plazo */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                        Plazo
+                      </label>
+                      <input 
+                        type="number" 
+                        value={plazo} 
+                        onChange={(e) => setPlazo(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                        Unidad
+                      </label>
+                      <select 
+                        value={tipoPlazo}
+                        onChange={(e) => setTipoPlazo(e.target.value)}
+                        className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                      >
+                        <option value="meses">Meses</option>
+                        <option value="años">Años</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Frecuencia de Pago */}
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                      Frecuencia de Cuotas
+                    </label>
+                    <select 
+                      value={frecuencia}
+                      onChange={(e) => setFrecuencia(Number(e.target.value))}
+                      className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                    >
+                      <option value={12}>Mensual (12 pagos/año)</option>
+                      <option value={4}>Trimestral (4 pagos/año)</option>
+                      <option value={2}>Semestral (2 pagos/año)</option>
+                      <option value={1}>Anual (1 pago/año)</option>
+                    </select>
+                  </div>
+
+                  {/* Info Resumen Interno */}
+                  <div className="bg-emerald-50 rounded-xl p-4 text-emerald-800 text-xs space-y-1">
+                    <p className="font-semibold flex justify-between">
+                      <span>Total Periodos:</span>
+                      <span className="bg-emerald-200 px-1.5 py-0.5 rounded text-emerald-900 font-bold">{totalPeriodos} cuotas</span>
+                    </p>
+                    <p className="flex justify-between">
+                      <span>Amortización Capital base:</span>
+                      <span className="font-semibold">{formatMoneda(monto / totalPeriodos)} / cuota</span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Módulo de Pagos Extraordinarios */}
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+                <h2 className="text-lg font-bold text-slate-900 border-b border-slate-100 pb-3 mb-4 flex items-center gap-2">
+                  <span>??</span> Pagos Extraordinarios
+                </h2>
+                <p className="text-slate-500 text-xs mb-4">
+                  Añade abonos extraordinarios a capital en periodos específicos para simular ahorro en intereses y disminución del tiempo de pago.
+                </p>
+
+                <form onSubmit={agregarPagoExtra} className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 uppercase mb-0.5">Nº Cuota</label>
+                    <input 
+                      type="number" 
+                      min="1" 
+                      max={totalPeriodos}
+                      placeholder={`1 - ${totalPeriodos}`}
+                      value={extraPeriodo}
+                      onChange={(e) => setExtraPeriodo(e.target.value)}
+                      className="w-full px-3 py-1.5 text-sm bg-slate-50 border border-slate-200 rounded-md text-slate-900 font-medium focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 uppercase mb-0.5">Monto ($)</label>
+                    <div className="flex gap-1">
+                      <input 
+                        type="number" 
+                        placeholder="Ej: 1000"
+                        value={extraMonto}
+                        onChange={(e) => setExtraMonto(e.target.value)}
+                        className="w-full px-3 py-1.5 text-sm bg-slate-50 border border-slate-200 rounded-md text-slate-900 font-medium focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                      />
+                      <button 
+                        type="submit"
+                        className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 rounded-md text-sm font-bold shadow-sm"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </form>
+
+                {/* Listado de Pagos Extras actuales */}
+                {Object.keys(pagosExtras).length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center text-xs font-bold text-slate-400 uppercase px-1">
+                      <span>Abonos programados:</span>
+                      <button 
+                        onClick={limpiarPagosExtras}
+                        className="text-red-500 hover:text-red-600 capitalize text-[10px]"
+                      >
+                        Limpiar todos
+                      </button>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 border border-slate-100 rounded-lg p-2 bg-slate-50">
+                      {Object.keys(pagosExtras).sort((a,b)=>a-b).map(periodo => (
+                        <div key={periodo} className="flex justify-between items-center text-xs bg-white border border-slate-100 px-2 py-1.5 rounded-md shadow-sm">
+                          <span className="font-semibold text-slate-600">Periodo {periodo}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-emerald-600">+{formatMoneda(pagosExtras[periodo])}</span>
+                            <button 
+                              onClick={() => eliminarPagoExtra(periodo)}
+                              className="text-red-400 hover:text-red-600 font-bold px-1"
+                              title="Eliminar abono"
+                            >
+                              ?
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center py-6 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+                    <p className="text-slate-400 text-xs">Sin pagos extraordinarios agregados.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Panel Derecho: Dashboard y Tabla */}
+            <div className="lg:col-span-8 space-y-6">
+              
+              {/* Tarjetas de Indicadores Rápidos */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Total Intereses</span>
+                  <span className="text-lg md:text-xl font-black text-amber-600 block leading-tight">
+                    {formatMoneda(amortizacionAlemana.totalInteres)}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">Carga financiera total</span>
+                </div>
+                
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Monto Total Pagado</span>
+                  <span className="text-lg md:text-xl font-black text-slate-800 block leading-tight">
+                    {formatMoneda(amortizacionAlemana.totalPagado)}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 block">Préstamo + Intereses + Extras</span>
+                </div>
+
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Cuota Inicial</span>
+                  <span className="text-lg md:text-xl font-black text-emerald-600 block leading-tight">
+                    {formatMoneda(amortizacionAlemana.tabla[0]?.pagoTotal || 0)}
+                  </span>
+                  <span className="text-[10px] text-emerald-500 mt-1 block font-medium">La cuota más alta</span>
+                </div>
+
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Cuota Final</span>
+                  <span className="text-lg md:text-xl font-black text-teal-600 block leading-tight">
+                    {formatMoneda(amortizacionAlemana.tabla[amortizacionAlemana.tabla.length - 1]?.pagoTotal || 0)}
+                  </span>
+                  <span className="text-[10px] text-teal-500 mt-1 block font-medium">La cuota más baja</span>
+                </div>
+              </div>
+
+              {/* Gráfico Dinámico - Comportamiento de las Cuotas */}
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+                <div className="flex justify-between items-start mb-4">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Curva de Cuotas Decrecientes (Sistema Alemán)</h3>
+                    <p className="text-xs text-slate-500">Muestra la composición de cada cuota: amortización constante e interés variable.</p>
+                  </div>
+                  <div className="flex gap-3 text-xs">
+                    <span className="flex items-center gap-1.5"><span className="w-3 h-3 bg-emerald-500 rounded-sm"></span> Amortización</span>
+                    <span className="flex items-center gap-1.5"><span className="w-3 h-3 bg-amber-400 rounded-sm"></span> Interés</span>
+                  </div>
+                </div>
+
+                {/* Contenedor Gráfico Autogenerado mediante SVG */}
+                <div className="h-64 w-full bg-slate-50 rounded-xl p-4 flex items-end">
+                  <div className="w-full h-full flex flex-col justify-between">
+                    {/* El SVG renderiza las barras proporcionales */}
+                    <div className="h-[90%] w-full flex items-end gap-1 px-2">
+                      {amortizacionAlemana.tabla.map((item, idx) => {
+                        const maxVal = Math.max(...amortizacionAlemana.tabla.map(x => x.pagoTotal));
+                        const pctAmort = (item.amortizacion / maxVal) * 100;
+                        const pctInteres = (item.interes / maxVal) * 100;
+                        const pctExtra = (item.extra / maxVal) * 100;
+
+                        return (
+                          <div 
+                            key={idx} 
+                            className="flex-1 flex flex-col justify-end h-full group relative cursor-pointer"
+                          >
+                            {/* Tooltip flotante al pasar el mouse */}
+                            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block bg-slate-900 text-white text-[10px] p-2 rounded-lg shadow-xl z-20 pointer-events-none whitespace-nowrap">
+                              <p className="font-bold border-b border-white/20 pb-0.5 mb-1">Cuota #{item.periodo}</p>
+                              <p>Total: {formatMoneda(item.pagoTotal)}</p>
+                              <p>Principal: {formatMoneda(item.amortizacion)}</p>
+                              <p>Interés: {formatMoneda(item.interes)}</p>
+                              {item.extra > 0 && <p className="text-emerald-300">Extra: {formatMoneda(item.extra)}</p>}
+                            </div>
+
+                            {/* Barras apiladas */}
+                            {item.extra > 0 && (
+                              <div 
+                                style={{ height: `${pctExtra}%` }} 
+                                className="w-full bg-teal-400 rounded-t-sm transition-all duration-300 group-hover:brightness-105"
+                              />
+                            )}
+                            <div 
+                              style={{ height: `${pctInteres}%` }} 
+                              className="w-full bg-amber-400 transition-all duration-300 group-hover:brightness-105"
+                            />
+                            <div 
+                              style={{ height: `${pctAmort}%` }} 
+                              className="w-full bg-emerald-500 rounded-b-sm transition-all duration-300 group-hover:brightness-105"
+                            />
+                            
+                            {/* Índice debajo para periodos alternados o pocos periodos */}
+                            {(totalPeriodos <= 24 || item.periodo % Math.ceil(totalPeriodos / 12) === 0) && (
+                              <span className="text-[9px] text-slate-400 text-center block mt-1 absolute -bottom-5 left-0 right-0">
+                                {item.periodo}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {/* Espacio para los índices */}
+                    <div className="h-4"></div>
+                  </div>
+                </div>
+                <div className="mt-4 flex justify-between text-xs text-slate-400 px-2 pt-2 border-t border-slate-100">
+                  <span>Cuota 1: {formatMoneda(amortizacionAlemana.tabla[0]?.pagoTotal || 0)}</span>
+                  <span>Mitad del Plazo ({Math.round(totalPeriodos/2)}): {formatMoneda(amortizacionAlemana.tabla[Math.round(totalPeriodos/2) - 1]?.pagoTotal || 0)}</span>
+                  <span>Última Cuota: {formatMoneda(amortizacionAlemana.tabla[amortizacionAlemana.tabla.length - 1]?.pagoTotal || 0)}</span>
+                </div>
+              </div>
+
+              {/* Tabla de Resultados Completa */}
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900">Calendario de Pagos</h3>
+                    <p className="text-xs text-slate-500">Amortización mensual detallada y saldos pendientes.</p>
+                  </div>
+                  {Object.keys(pagosExtras).length > 0 && (
+                    <span className="bg-emerald-100 text-emerald-800 text-xs px-2.5 py-1 rounded-full font-semibold">
+                      Ajustado con {Object.keys(pagosExtras).length} pagos extraordinarios
+                    </span>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4 text-center">Cuota</th>
+                        <th className="py-3 px-4">Saldo Pendiente</th>
+                        <th className="py-3 px-4 text-emerald-600">Amortización Cap.</th>
+                        <th className="py-3 px-4 text-amber-600">Intereses</th>
+                        <th className="py-3 px-4 text-teal-600">Pago Extra</th>
+                        <th className="py-3 px-4 font-bold text-slate-800">Cuota Total a Pagar</th>
+                        <th className="py-3 px-4">Nuevo Saldo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {amortizacionAlemana.tabla.map((fila) => (
+                        <tr key={fila.periodo} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-4 text-center font-bold text-slate-400 bg-slate-50/50">
+                            {fila.periodo}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-600">
+                            {formatMoneda(fila.saldoInicial)}
+                          </td>
+                          <td className="py-3 px-4 text-emerald-600 font-semibold">
+                            {formatMoneda(fila.amortizacion)}
+                          </td>
+                          <td className="py-3 px-4 text-amber-600 font-medium">
+                            {formatMoneda(fila.interes)}
+                          </td>
+                          <td className="py-3 px-4">
+                            {fila.extra > 0 ? (
+                              <span className="bg-teal-100 text-teal-800 px-2 py-0.5 rounded font-bold">
+                                {formatMoneda(fila.extra)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">-</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 font-extrabold text-slate-900 bg-emerald-50/30">
+                            {formatMoneda(fila.pagoTotal)}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-500">
+                            {fila.saldoFinal === 0 ? (
+                              <span className="text-emerald-600 font-bold flex items-center gap-1">
+                                Pago Completo ??
+                              </span>
+                            ) : (
+                              formatMoneda(fila.saldoFinal)
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="p-4 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row justify-between text-xs text-slate-500 gap-2">
+                  <span>* Los intereses se calculan mes vencido sobre el saldo anterior.</span>
+                  <span>Amortización constante de base: <strong>{formatMoneda(amortizacionAlemana.amortizacionConstante)}</strong></span>
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+        )}
+
+        {/* PESTAÑA 2: COMPARATIVA CON SISTEMA FRANCÉS */}
+        {tabActiva === 'comparativa' && (
+          <div className="space-y-6">
+            
+            {/* Cabecera Explicativa de la Comparación */}
+            <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm flex flex-col md:flex-row gap-6 items-center">
+              <div className="space-y-2 flex-1">
+                <h3 className="text-xl font-extrabold text-slate-900">¿Sistema Alemán o Francés?</h3>
+                <p className="text-slate-600 text-sm">
+                  La diferencia crucial radica en cómo pagas el capital del crédito. El **Alemán** amortiza el capital de forma constante, lo que reduce los intereses totales más rápido y hace que las cuotas vayan disminuyendo. El **Francés** mantiene una cuota constante, pagando menos capital y más interés al inicio.
+                </p>
+                <div className="pt-2 flex flex-wrap gap-4 text-xs font-semibold">
+                  <div className="flex items-center gap-1.5 text-emerald-600">
+                    <span>????</span> Alemán: Cuotas Decrecientes, Menos Intereses Totales
+                  </div>
+                  <div className="flex items-center gap-1.5 text-blue-600">
+                    <span>????</span> Francés: Cuotas Constantes, Mayor Carga Financiera al Inicio
+                  </div>
+                </div>
+              </div>
+              
+              {/* Resumen de Ahorro */}
+              <div className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-xl p-5 w-full md:w-80 shadow text-center space-y-1">
+                <span className="text-xs uppercase font-bold tracking-widest text-emerald-100 block">Diferencia de Ahorro</span>
+                <span className="text-3xl font-black block">
+                  {formatMoneda(Math.abs(amortizacionFrancesa.totalInteres - amortizacionAlemana.totalInteres))}
+                </span>
+                <p className="text-[11px] text-emerald-100">
+                  {amortizacionAlemana.totalInteres < amortizacionFrancesa.totalInteres 
+                    ? "¡Ahorras eligiendo el Sistema Alemán!" 
+                    : "Ambos sistemas rinden igual por las condiciones actuales."}
+                </p>
+              </div>
+            </div>
+
+            {/* Ficha Comparativa Lado a Lado */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              
+              {/* Tarjeta Alemán */}
+              <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm p-6 space-y-4">
+                <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-2xl">????</span>
+                    <div>
+                      <h4 className="font-extrabold text-slate-900">Sistema Alemán</h4>
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase">Amortización Constante</p>
+                    </div>
+                  </div>
+                  <span className="bg-emerald-100 text-emerald-800 text-xs px-2.5 py-1 rounded-full font-bold">RECOMENDADO</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div className="bg-slate-50 p-3 rounded-lg">
+                    <span className="text-slate-400 block">Intereses Totales:</span>
+                    <strong className="text-base text-amber-600 block">{formatMoneda(amortizacionAlemana.totalInteres)}</strong>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-lg">
+                    <span className="text-slate-400 block">Desembolso Total:</span>
+                    <strong className="text-base text-slate-800 block">{formatMoneda(amortizacionAlemana.totalPagado)}</strong>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-lg col-span-2">
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="text-slate-400">Rango de Cuotas:</span>
+                      <span className="text-[10px] text-slate-400">(Alemán decrece)</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <strong className="text-emerald-600">{formatMoneda(amortizacionAlemana.tabla[0]?.pagoTotal || 0)}</strong>
+                      <span className="text-slate-400">?</span>
+                      <strong className="text-emerald-700">{formatMoneda(amortizacionAlemana.tabla[amortizacionAlemana.tabla.length-1]?.pagoTotal || 0)}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-slate-600">
+                  <p className="flex items-start gap-2">
+                    <span className="text-emerald-500">?</span> 
+                    <span>Pagas menos intereses totales en la vida del crédito.</span>
+                  </p>
+                  <p className="flex items-start gap-2">
+                    <span className="text-emerald-500">?</span> 
+                    <span>La cuota disminuye con cada periodo, liberando flujo de caja.</span>
+                  </p>
+                  <p className="flex items-start gap-2 text-rose-500">
+                    <span className="font-bold">?</span> 
+                    <span>Las primeras cuotas son bastante altas, exigiendo mayor capacidad de pago inicial.</span>
+                  </p>
+                </div>
+              </div>
+
+              {/* Tarjeta Francés */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+                <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-2xl">????</span>
+                    <div>
+                      <h4 className="font-extrabold text-slate-900">Sistema Francés</h4>
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase">Cuota Constante</p>
+                    </div>
+                  </div>
+                  <span className="bg-slate-100 text-slate-500 text-xs px-2.5 py-1 rounded-full font-bold">TRADICIONAL</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div className="bg-slate-50 p-3 rounded-lg">
+                    <span className="text-slate-400 block">Intereses Totales:</span>
+                    <strong className="text-base text-rose-500 block">{formatMoneda(amortizacionFrancesa.totalInteres)}</strong>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-lg">
+                    <span className="text-slate-400 block">Desembolso Total:</span>
+                    <strong className="text-base text-slate-800 block">{formatMoneda(amortizacionFrancesa.totalPagado)}</strong>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-lg col-span-2">
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="text-slate-400">Cuota Única Fija:</span>
+                      <span className="text-[10px] text-slate-400">(Excluyendo extras)</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <strong className="text-blue-600">{formatMoneda(amortizacionFrancesa.cuotaFija)}</strong>
+                      <span className="text-xs text-blue-500 font-semibold bg-blue-50 px-2 py-0.5 rounded">Fija</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-slate-600">
+                  <p className="flex items-start gap-2">
+                    <span className="text-emerald-500">?</span> 
+                    <span>Predecible y fácil de presupuestar: la cuota no varía.</span>
+                  </p>
+                  <p className="flex items-start gap-2">
+                    <span className="text-emerald-500">?</span> 
+                    <span>Cuotas iniciales más bajas que en el sistema Alemán.</span>
+                  </p>
+                  <p className="flex items-start gap-2 text-rose-500">
+                    <span className="font-bold">?</span> 
+                    <span>Terminas pagando más intereses porque la amortización de capital es lenta al inicio.</span>
+                  </p>
+                </div>
+              </div>
+
+            </div>
+
+            {/* Gráfico Comparativo de Flujo */}
+            <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-sm">
+              <h4 className="font-bold text-slate-900 mb-2">Comparativa de Cuotas Periodo a Periodo</h4>
+              <p className="text-xs text-slate-500 mb-6">Contraste gráfico de la cuota alemana (decreciente) vs la cuota francesa (fija) sin incluir pagos extraordinarios.</p>
+              
+              <div className="h-64 w-full bg-slate-50 rounded-xl p-4 flex items-end relative">
+                <div className="w-full h-full flex flex-col justify-between">
+                  {/* Líneas/Gráfico de Cuotas */}
+                  <div className="h-[90%] w-full flex items-end gap-2 px-4 relative">
+                    {amortizacionAlemana.tabla.map((item, idx) => {
+                      const itemFr = amortizacionFrancesa.tabla[idx] || { cuotaBase: 0 };
+                      const maxVal = Math.max(
+                        ...amortizacionAlemana.tabla.map(x => x.cuotaBase),
+                        ...amortizacionFrancesa.tabla.map(x => x.cuotaBase)
+                      );
+                      
+                      const pctAlem = (item.cuotaBase / maxVal) * 100;
+                      const pctFran = (itemFr.cuotaBase / maxVal) * 100;
+
+                      return (
+                        <div key={idx} className="flex-1 h-full flex justify-center items-end gap-1 group relative">
+                          {/* Barra Alemán */}
+                          <div 
+                            style={{ height: `${pctAlem}%` }} 
+                            className="w-1/2 bg-emerald-500 rounded-t-sm relative"
+                            title={`Alemán Periodo ${item.periodo}: ${formatMoneda(item.cuotaBase)}`}
+                          />
+                          {/* Barra Francés */}
+                          <div 
+                            style={{ height: `${pctFran}%` }} 
+                            className="w-1/2 bg-blue-500 rounded-t-sm relative"
+                            title={`Francés Periodo ${item.periodo}: ${formatMoneda(itemFr.cuotaBase)}`}
+                          />
+
+                          {/* Info Tooltip */}
+                          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block bg-slate-900 text-white text-[10px] p-2 rounded-lg shadow-xl z-20 pointer-events-none whitespace-nowrap">
+                            <p className="font-bold mb-1 text-center">Periodo {item.periodo}</p>
+                            <p className="text-emerald-400">???? Alemán: {formatMoneda(item.cuotaBase)}</p>
+                            <p className="text-blue-400">???? Francés: {formatMoneda(itemFr.cuotaBase)}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="h-4"></div>
+                </div>
+              </div>
+              <div className="flex justify-center gap-6 mt-4 text-xs">
+                <span className="flex items-center gap-2"><span className="w-4 h-4 bg-emerald-500 rounded-sm"></span> Cuota Préstamo Alemán</span>
+                <span className="flex items-center gap-2"><span className="w-4 h-4 bg-blue-500 rounded-sm"></span> Cuota Préstamo Francés</span>
+              </div>
+            </div>
+
+          </div>
+        )}
+
+        {/* PESTAÑA 3: GUÍA TEÓRICA */}
+        {tabActiva === 'guia' && (
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 md:p-8 space-y-6">
+            <h2 className="text-xl md:text-2xl font-black text-slate-950 border-b border-slate-100 pb-4 flex items-center gap-2">
+              <span>??</span> Guía del Sistema de Amortización Alemán
+            </h2>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="bg-slate-50 rounded-xl p-5 space-y-2 border border-slate-100">
+                <span className="text-2xl">???</span>
+                <h3 className="font-bold text-slate-950">Amortización Constante</h3>
+                <p className="text-slate-600 text-xs">
+                  A diferencia de otros métodos, en el sistema alemán el dinero que abonas directamente para reducir la deuda original es exactamente el mismo en cada periodo.
+                </p>
+              </div>
+
+              <div className="bg-slate-50 rounded-xl p-5 space-y-2 border border-slate-100">
+                <span className="text-2xl">??</span>
+                <h3 className="font-bold text-slate-950">Intereses Decrecientes</h3>
+                <p className="text-slate-600 text-xs">
+                  Dado que el capital se reduce de forma rápida y constante, los intereses (que se calculan sobre el saldo pendiente) bajan drásticamente en cada cuota consecutiva.
+                </p>
+              </div>
+
+              <div className="bg-slate-50 rounded-xl p-5 space-y-2 border border-slate-100">
+                <span className="text-2xl">??</span>
+                <h3 className="font-bold text-slate-950">Cuotas Variables</h3>
+                <p className="text-slate-600 text-xs">
+                  Al sumar una amortización fija y un interés que no para de bajar, el resultado es una cuota mensual que va de mayor a menor. Es decir, pagas más al inicio, pero terminas pagando mucho menos al final.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4 pt-4 border-t border-slate-100 text-slate-700 text-sm">
+              <h3 className="font-bold text-slate-900 text-base">Las Fórmulas Matemáticas</h3>
+              
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-mono bg-slate-900 text-emerald-400 p-4 rounded-xl">
+                <div className="bg-slate-950/50 p-3 rounded border border-white/5">
+                  <span className="text-slate-400 text-[10px] block mb-1">Amortización (A):</span>
+                  <span className="text-base font-bold">A = P / N</span>
+                  <span className="text-slate-500 block mt-1 text-[9px]">Donde P es el monto total y N el número de cuotas.</span>
+                </div>
+                
+                <div className="bg-slate-950/50 p-3 rounded border border-white/5">
+                  <span className="text-slate-400 text-[10px] block mb-1">Interés (I) del periodo t:</span>
+                  <span className="text-base font-bold">I_t = S_(t-1) * i</span>
+                  <span className="text-slate-500 block mt-1 text-[9px]">Donde S es el saldo pendiente anterior e i la tasa periódica.</span>
+                </div>
+
+                <div className="bg-slate-950/50 p-3 rounded border border-white/5">
+                  <span className="text-slate-400 text-[10px] block mb-1">Cuota Total (C) del periodo t:</span>
+                  <span className="text-base font-bold">C_t = A + I_t</span>
+                  <span className="text-slate-500 block mt-1 text-[9px]">La cuota final es la suma del abono constante más el interés.</span>
+                </div>
+              </div>
+
+              <div className="bg-amber-50 rounded-xl p-5 border border-amber-100 text-amber-900 text-xs space-y-2">
+                <h4 className="font-bold text-sm">?? Recomendación para planificar tu préstamo:</h4>
+                <p>
+                  El Sistema Alemán es ideal si cuentas con un buen flujo de caja inicial o liquidez suficiente para soportar los primeros meses de cobro, ya que a largo plazo, <strong>representa la opción de menor costo financiero global</strong>. 
+                </p>
+                <p>
+                  Si tus ingresos mensuales tienden a incrementarse con el tiempo o son estables, pero ajustados al inicio, tal vez el Sistema Francés sea más fácil de digerir en tu presupuesto.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+      </main>
+
+      <footer className="bg-slate-900 text-slate-400 text-xs border-t border-slate-800 py-8 mt-12">
+        <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row justify-between items-center gap-4">
+          <div className="flex items-center gap-2">
+            <span className="text-emerald-500 font-bold">???? Sistema Alemán Pro</span>
+            <span>•</span>
+            <span>Simulador Financiero Profesional</span>
+          </div>
+          <p>© {new Date().getFullYear()} - Herramienta interactiva para planificación de créditos y presupuestos.</p>
+        </div>
+      </footer>
+    </div>
+  );
+}
